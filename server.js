@@ -74,6 +74,10 @@ app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use((req, res, next) => { res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin' }); next(); });
 app.use('/uploads', express.static(UP, { maxAge: '7d' }));
+const A = require('./assets'); // CSS and images are bundled in assets.js so no public folder is needed
+const asset = (url, type, body) => app.get(url, (q, r) => r.set({ 'Content-Type': type, 'Cache-Control': 'public, max-age=86400' }).send(body));
+asset('/style.css', 'text/css; charset=utf-8', A.css); asset('/logo.png', 'image/png', A.logo); asset('/favicon.png', 'image/png', A.fav);
+asset('/hero-people.jpg', 'image/jpeg', A.people); asset('/hero-building.jpg', 'image/jpeg', A.building);
 app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h' }));
 app.use(express.urlencoded({ extended: false, limit: '100kb' }));
 app.use(cookieSession({ name: 'irs', keys: [process.env.SESSION_SECRET || 'dev-only-change-me'], maxAge: 7 * 864e5, httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production' }));
@@ -110,9 +114,9 @@ function page(req, title, body) {
   const nN = u ? db.prepare('SELECT COUNT(*) n FROM notifications WHERE user_id=? AND seen=0').get(u.id).n : 0;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} | IRS Marketplace</title><meta name="description" content="IRS Marketplace - Shop. Sell. Connect. The campus marketplace of the International Relations Department, ESUT.">
-<link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/style.css"></head><body>
+<link rel="icon" href="/favicon.png"><link rel="stylesheet" href="/style.css?v=${A.v}"></head><body>
 <div class="topbar"><span>Enugu State University of Science and Technology (ESUT) | International Relations Department</span><span><a href="/about">About</a> <a href="/contact">Contact Us</a></span></div>
-<header class="nav"><a class="brand" href="/"><img src="/logo.svg" alt="" width="44" height="44"><b>IRS <span>Marketplace</span><small>Shop. Sell. Connect.</small></b></a>
+<header class="nav"><a class="brand" href="/"><img src="/logo.png" alt="IRS Marketplace logo" width="62" height="44"><b>IRS <span>Marketplace</span><small>Shop. Sell. Connect.</small></b></a>
 <form class="search" action="/search" role="search"><input name="q" list="sg" placeholder="Search businesses, products, services…" aria-label="Search" autocomplete="off"><datalist id="sg">${cats.map(c => `<option value="${esc(c.name)}">`).join('')}</datalist><button aria-label="Search">🔍</button></form>
 <nav><a href="/">Home</a><a href="/shop">Shop</a><a href="/businesses">Businesses</a><a href="/categories">Categories</a>
 ${u && u.role !== 'admin' ? `<a href="/messages">✉ Messages</a><a href="/notifications">🔔${nN ? `<i class="bdg">${nN}</i>` : ''}</a>` : ''}
@@ -164,13 +168,14 @@ app.get('/', (req, res) => {
   const feat = db.prepare(LSEL + ' ORDER BY l.featured DESC, l.id DESC LIMIT 8').all();
   const vs = db.prepare(VSEL + ' ORDER BY v.id DESC LIMIT 4').all();
   res.send(page(req, 'Shop. Sell. Connect.', `
-<section class="hero"><div class="wrap hg"><div><h1>IRS <span>Marketplace</span></h1><p class="lead">Your One-Stop Marketplace for Products and Services.</p><p>Discover great deals, support fellow students, and grow your business with us.</p>
+<section class="hero"><div class="hbg"></div><div class="wrap hg"><div class="htext"><h1>IRS <span>Marketplace</span></h1><p class="lead">Your One-Stop Shop for Quality Products and Services.</p><p>Discover great deals, support fellow students, and grow your business with us.</p>
 <form class="hsearch" action="/search"><input name="q" placeholder="Try “makeup artist”, “phone repair”, “cakes”…" aria-label="Search"><button class="btn gold">Search</button></form>
-<p class="cta"><a class="btn gold" href="/shop">Start Shopping →</a> <a class="btn ghost" href="/vendor/apply">Become a Vendor</a></p></div>
-<div class="hart" aria-hidden="true"><img src="/logo.svg" alt="" width="260" height="260"><ul><li>✔ Safe &amp; traceable orders</li><li>✔ Admin-approved vendors</li><li>⚡ Fast &amp; easy shopping</li></ul></div></div></section>
-<section class="wrap"><h2 class="chip">Popular Categories</h2><div class="cats">${cats.map(c => `<a href="/search?cat=${c.id}"><span>${c.icon || '🛍️'}</span>${esc(c.name)}</a>`).join('')}</div><p><a href="/categories">View all categories →</a></p></section>
-<section class="wrap"><h2 class="chip">Featured &amp; Latest</h2>${feat.length ? `<div class="grid">${feat.map(lcard).join('')}</div>` : '<p class="empty">No listings yet. Approved vendors will appear here.</p>'}</section>
-<section class="wrap"><h2 class="chip">Discover Businesses</h2>${vs.length ? `<div class="grid">${vs.map(vcard).join('')}</div>` : '<p class="empty">No approved businesses yet. <a href="/vendor/apply">Apply to be the first.</a></p>'}</section>
+<p class="cta"><a class="btn gold" href="/shop">🛒 Start Shopping →</a> <a class="btn ghost" href="/vendor/apply">🏪 Become a Vendor</a></p></div>
+<div class="hright"><img src="/hero-people.jpg" alt="Two students shopping on a phone"></div></div>
+<div class="badges"><span><i>🛡️</i>Safe &amp; Traceable Orders</span><span><i>🤝</i>Verified Vendors</span><span><i>⚡</i>Fast &amp; Easy Shopping</span></div></section>
+<section class="wrap tray"><h2 class="chip">▦ Popular Categories</h2><div class="cats">${cats.map(c => `<a href="/search?cat=${c.id}"><span>${c.icon || '🛍️'}</span>${esc(c.name)}</a>`).join('')}</div><p><a href="/categories">View all categories →</a></p></section>
+<section class="wrap split"><div class="panel"><h2 class="chip">⭐ Featured Products</h2>${feat.length ? `<div class="grid">${feat.map(lcard).join('')}</div>` : '<p class="empty">🛍️ No listings yet.<br>Approved vendors will appear here.</p>'}</div>
+<div class="panel"><h2 class="chip">🏆 Top Vendors</h2>${vs.length ? `<div class="grid">${vs.map(vcard).join('')}</div>` : '<p class="empty">🏪 No approved businesses yet.<br><a href="/vendor/apply">Apply to be the first.</a></p>'}</div></section>
 <section class="band"><div class="wrap two"><div><h2>How it works</h2><h3>Buyers</h3><p>Create an account with your email, search for what you need, add to cart and place your order.</p><h3>Vendors</h3><p>Apply, get approved, receive your Vendor ID and activation link, then list your products or services.</p></div>
 <div><h2>Trust &amp; safety</h2><p>Every vendor is reviewed by the administrator. Every order item is traced to its vendor. See something suspicious? Use <b>Report</b> on any listing or business page. Never pay into personal accounts outside the platform.</p></div></div></section>`));
 });
