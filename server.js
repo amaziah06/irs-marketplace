@@ -455,18 +455,19 @@ app.post('/vendor/items/:id', ...needVendor, (req, res) => {
 // ---------- Admin ----------
 const adm = need('admin');
 const tbl = (head, rows) => `<div class="scroll"><table><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr>${rows.join('') || '<tr><td>Nothing here yet.</td></tr>'}</table></div>`;
-const anav = '<p class="tabs"><a href="/admin">Overview</a><a href="/admin/vendors">Vendors</a><a href="/admin/listings">Listings</a><a href="/admin/categories">Categories</a><a href="/admin/orders">Orders</a><a href="/admin/complaints">Complaints</a><a href="/admin/analytics">Analytics</a><a href="/admin/audit">Audit log</a></p>';
+const anav = '<p class="tabs"><a href="/admin">Overview</a><a href="/admin/buyers">Buyers</a><a href="/admin/vendors">Vendors</a><a href="/admin/listings">Listings</a><a href="/admin/categories">Categories</a><a href="/admin/orders">Orders</a><a href="/admin/complaints">Complaints</a><a href="/admin/analytics">Analytics</a><a href="/admin/audit">Audit log</a></p>';
 const ap = (req, t, b) => page(req, 'Admin', `<main class="wrap"><h1>Admin: ${t}</h1>${anav}${b}</main>`);
 app.get('/admin', adm, (req, res) => {
   const c = q => db.prepare(q).get().n;
-  res.send(ap(req, 'Overview', `<div class="stats">${[['Buyers', c("SELECT COUNT(*) n FROM users WHERE role='buyer'")], ['Approved vendors', c("SELECT COUNT(*) n FROM vendors WHERE status='approved'")], ['Pending applications', c("SELECT COUNT(*) n FROM vendors WHERE status='pending'")], ['Active listings', c("SELECT COUNT(*) n FROM listings WHERE status='active'")], ['Orders', c('SELECT COUNT(*) n FROM orders')], ['Open complaints', c("SELECT COUNT(*) n FROM complaints WHERE status!='resolved'")]].map(s => `<div><b>${s[1]}</b>${s[0]}</div>`).join('')}</div>`));
+  res.send(ap(req, 'Overview', `<div class="stats">${[['Buyers', c("SELECT COUNT(*) n FROM users WHERE role='buyer'")], ['Approved vendors', c("SELECT COUNT(*) n FROM vendors WHERE status='approved'")], ['Pending applications', c("SELECT COUNT(*) n FROM vendors WHERE status='pending'")], ['Active listings', c("SELECT COUNT(*) n FROM listings WHERE status='active'")], ['Orders', c('SELECT COUNT(*) n FROM orders')], ['Open complaints', c("SELECT COUNT(*) n FROM complaints WHERE status!='resolved'")]].map(s => `<a class="stat" href="${{ 'Buyers': '/admin/buyers', 'Approved vendors': '/admin/vendors?status=approved', 'Pending applications': '/admin/vendors?status=pending', 'Active listings': '/admin/listings?status=active', 'Orders': '/admin/orders', 'Open complaints': '/admin/complaints?open=1' }[s[0]]}"><b>${s[1]}</b>${s[0]}${s[0] === 'Pending applications' && s[1] ? ' → review now' : ' →'}</a>`).join('')}</div>`));
 });
 app.get('/admin/vendors', adm, (req, res) => {
   const q = '%' + (req.query.q || '') + '%';
   const link = req.session.link; req.session.link = null;
-  const vs = db.prepare('SELECT * FROM vendors WHERE (business_name LIKE ? OR full_name LIKE ? OR email LIKE ? OR vendor_code LIKE ?) ORDER BY status=\'pending\' DESC,id DESC').all(q, q, q, q);
+  const st = ['pending', 'approved', 'rejected', 'suspended'].includes(req.query.status) ? req.query.status : null;
+  const vs = db.prepare('SELECT * FROM vendors WHERE (business_name LIKE ? OR full_name LIKE ? OR email LIKE ? OR vendor_code LIKE ?) AND (? IS NULL OR status=?) ORDER BY status=\'pending\' DESC,id DESC').all(q, q, q, q, st, st);
   const act = (v, a, l, extra = '') => `<form method="post" action="/admin/vendors/${v.id}/${a}" class="row">${csrf(req)}${extra}<button class="btn line sm">${l}</button></form>`;
-  res.send(ap(req, 'Vendors', `${link ? `<div class="box"><b>Activation link</b> (send to the vendor; single-use, valid 48 hours):<br><code>${esc(link)}</code></div>` : ''}<form class="filters"><input name="q" value="${esc(req.query.q)}" placeholder="Search name, business, email or Vendor ID"><button class="btn blue">Search</button></form>` +
+  res.send(ap(req, 'Vendors', `${link ? `<div class="box"><b>Activation link</b> (send to the vendor; single-use, valid 48 hours):<br><code>${esc(link)}</code></div>` : ''}<p class="tabs">${[['', 'All'], ['pending', 'Pending'], ['approved', 'Approved'], ['suspended', 'Suspended'], ['rejected', 'Rejected']].map(x => `<a href="/admin/vendors${x[0] ? '?status=' + x[0] : ''}" ${(st || '') === x[0] ? 'style="background:var(--royal);color:#fff"' : ''}>${x[1]}</a>`).join('')}</p><form class="filters"><input type="hidden" name="status" value="${st || ''}"><input name="q" value="${esc(req.query.q)}" placeholder="Search name, business, email or Vendor ID"><button class="btn blue">Search</button></form>` +
     tbl(['ID', 'Business / person', 'Contact', 'Details', 'Status', 'Actions'], vs.map(v => `<tr><td>${esc(v.vendor_code || '-')}</td><td>${esc(v.business_name)}<br>${esc(v.full_name)}</td><td>${esc(v.email)}<br>${esc(v.phone)}</td><td>${esc(v.department)} ${esc(v.level)}<br>${esc(v.description).slice(0, 120)}<br><i>Verification: ${esc(v.verification)}</i></td><td>${v.status}${v.reason ? '<br>' + esc(v.reason) : ''}</td><td>${v.status === 'pending' ? act(v, 'approve', 'Approve') + act(v, 'reject', 'Reject', '<input name="reason" placeholder="Internal reason" required>') : ''}${v.status === 'approved' ? act(v, 'suspend', 'Suspend', '<input name="reason" placeholder="Reason" required>') + (!v.user_id ? act(v, 'relink', 'New activation link') : act(v, 'resetlink', 'Password reset link')) : ''}${v.status === 'suspended' ? act(v, 'reactivate', 'Reactivate') : ''}</td></tr>`))));
 });
 app.post('/admin/vendors/:id/:a', adm, async (req, res) => {
@@ -483,7 +484,7 @@ app.post('/admin/vendors/:id/:a', adm, async (req, res) => {
   res.redirect('/admin/vendors');
 });
 app.get('/admin/listings', adm, (req, res) => {
-  const ls = db.prepare('SELECT l.*,v.business_name,v.vendor_code FROM listings l JOIN vendors v ON v.id=l.vendor_id ORDER BY l.id DESC LIMIT 200').all();
+  const ls = db.prepare('SELECT l.*,v.business_name,v.vendor_code FROM listings l JOIN vendors v ON v.id=l.vendor_id WHERE (? IS NULL OR l.status=?) ORDER BY l.id DESC LIMIT 200').all(req.query.status === 'active' ? 'active' : null, req.query.status === 'active' ? 'active' : null);
   res.send(ap(req, 'Listings', tbl(['Listing', 'Vendor', 'Price', 'Status', 'Actions'], ls.map(l => `<tr><td>#${l.id} ${esc(l.title)}</td><td>${esc(l.vendor_code)} ${esc(l.business_name)}</td><td>${l.price ? naira(l.price) : '-'}</td><td>${l.status}${l.featured ? ' ★' : ''}</td><td><form method="post" action="/admin/listings/${l.id}" class="row">${csrf(req)}<button class="btn line sm" name="a" value="feature">${l.featured ? 'Unfeature' : 'Feature'}</button><button class="btn line sm" name="a" value="${l.status === 'active' ? 'pause' : 'resume'}">${l.status === 'active' ? 'Take down' : 'Restore'}</button></form></td></tr>`))));
 });
 app.post('/admin/listings/:id', adm, (req, res) => {
@@ -510,7 +511,7 @@ app.post('/admin/orders/:id/confirm', adm, (req, res) => {
   res.redirect('/admin/orders');
 });
 app.get('/admin/complaints', adm, (req, res) => {
-  const cs = db.prepare('SELECT c.*,u.email,v.business_name,v.vendor_code FROM complaints c LEFT JOIN users u ON u.id=c.buyer_id LEFT JOIN vendors v ON v.id=c.vendor_id ORDER BY c.status=\'resolved\',c.id DESC').all();
+  const cs = db.prepare('SELECT c.*,u.email,v.business_name,v.vendor_code FROM complaints c LEFT JOIN users u ON u.id=c.buyer_id LEFT JOIN vendors v ON v.id=c.vendor_id WHERE (? = 0 OR c.status!=\'resolved\') ORDER BY c.status=\'resolved\',c.id DESC').all(req.query.open ? 1 : 0);
   res.send(ap(req, 'Complaints', tbl(['#', 'From', 'Vendor / listing', 'Reason', 'Status & notes', 'Update'], cs.map(c => `<tr><td>${c.id}<br>${c.created.slice(0, 10)}</td><td>${esc(c.email)}<br>${esc(c.order_ref)}</td><td>${esc(c.vendor_code || '')} ${esc(c.business_name || '')}<br>${c.listing_id ? 'listing #' + c.listing_id : ''}</td><td>${esc(c.reason)}<br>${esc(c.description)}</td><td>${c.status}<br><pre>${esc(c.notes)}</pre></td><td><form method="post" action="/admin/complaints/${c.id}" class="col">${csrf(req)}<select name="status">${['open', 'investigating', 'resolved'].map(s => `<option ${s === c.status ? 'selected' : ''}>${s}</option>`).join('')}</select><input name="note" placeholder="Add note"><button class="btn blue sm">Save</button></form></td></tr>`))));
 });
 app.post('/admin/complaints/:id', adm, (req, res) => {
@@ -569,6 +570,20 @@ app.get('/admin/analytics', adm, (req, res) => {
 <h2>Confirmed sales per day (₦)</h2>${bars(salesSeries(), short)}
 <h2>New buyers per day</h2>${bars(series("SELECT substr(created,1,10) d, COUNT(*) n FROM users WHERE role='buyer' AND created>=date('now','-13 day') GROUP BY d"))}
 <div class="two"><div><h2>Top vendors by confirmed sales</h2>${hbars(top, n => naira(n))}</div><div><h2>Active listings by category</h2>${hbars(cats)}</div></div>`));
+});
+
+
+app.get('/admin/buyers', adm, (req, res) => {
+  const link = req.session.link; req.session.link = null;
+  const q = '%' + (req.query.q || '') + '%';
+  const bs = db.prepare("SELECT u.*,(SELECT COUNT(*) FROM orders WHERE buyer_id=u.id) orders FROM users u WHERE u.role='buyer' AND (u.email LIKE ? OR COALESCE(u.name,'') LIKE ?) ORDER BY u.id DESC LIMIT 300").all(q, q);
+  res.send(ap(req, 'Buyers', `${link ? `<div class="box"><b>Password reset link</b> (send to the buyer; single-use, valid 1 hour):<br><code>${esc(link)}</code></div>` : ''}<form class="filters"><input name="q" value="${esc(req.query.q)}" placeholder="Search name or email"><button class="btn blue">Search</button></form>` +
+    tbl(['Name', 'Email', 'Joined', 'Verified', 'Orders', ''], bs.map(b => `<tr><td>${esc(b.name)}</td><td>${esc(b.email)}</td><td>${b.created.slice(0, 10)}</td><td>${b.verified ? 'Yes' : 'No'}</td><td>${b.orders}</td><td><form method="post" action="/admin/buyers/${b.id}/resetlink" class="row">${csrf(req)}<button class="btn line sm">Password reset link</button></form></td></tr>`))));
+});
+app.post('/admin/buyers/:id/resetlink', adm, (req, res) => {
+  const u = db.prepare("SELECT * FROM users WHERE id=? AND role='buyer'").get(+req.params.id);
+  if (u) { req.session.link = base(req) + '/reset/' + makeToken('reset', u.id, 1); audit(req.user.email, 'reset_link_issued', 'buyer #' + u.id); }
+  res.redirect('/admin/buyers');
 });
 
 app.use((req, res) => res.status(404).send(page(req, 'Not found', '<main class="wrap"><h1>Page not found</h1><p><a href="/">Back to home</a></p></main>')));
